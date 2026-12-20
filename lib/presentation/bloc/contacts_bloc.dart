@@ -1,87 +1,11 @@
 import 'dart:async';
 
+import 'package:contacts_manager/presentation/bloc/contacts_event.dart';
+import 'package:contacts_manager/presentation/bloc/contacts_state.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:equatable/equatable.dart';
 
 import '../../domain/entities/contact.dart';
 import '../../domain/repositories/contact_repository.dart';
-
-abstract class ContactsEvent extends Equatable {
-  const ContactsEvent();
-  @override
-  List<Object?> get props => [];
-}
-
-class ContactsLoadRequested extends ContactsEvent {}
-
-class ContactsRefreshRequested extends ContactsEvent {}
-
-class ContactsLoadMoreRequested extends ContactsEvent {}
-
-class ContactsSearchRequested extends ContactsEvent {
-  final String query;
-  const ContactsSearchRequested(this.query);
-  @override
-  List<Object?> get props => [query];
-}
-
-class ContactsDeleted extends ContactsEvent {
-  final String id;
-  const ContactsDeleted(this.id);
-  @override
-  List<Object?> get props => [id];
-}
-
-class ContactsState extends Equatable {
-  final List<Contact> contacts;
-  final bool isLoading;
-  final bool isLoadingMore;
-  final bool isRefreshing;
-  final bool hasMore;
-  final String query;
-  final String? error;
-
-  const ContactsState({
-    this.contacts = const [],
-    this.isLoading = false,
-    this.isLoadingMore = false,
-    this.isRefreshing = false,
-    this.hasMore = true,
-    this.query = '',
-    this.error,
-  });
-
-  ContactsState copyWith({
-    List<Contact>? contacts,
-    bool? isLoading,
-    bool? isLoadingMore,
-    bool? isRefreshing,
-    bool? hasMore,
-    String? query,
-    String? error,
-  }) {
-    return ContactsState(
-      contacts: contacts ?? this.contacts,
-      isLoading: isLoading ?? this.isLoading,
-      isLoadingMore: isLoadingMore ?? this.isLoadingMore,
-      isRefreshing: isRefreshing ?? this.isRefreshing,
-      hasMore: hasMore ?? this.hasMore,
-      query: query ?? this.query,
-      error: error,
-    );
-  }
-
-  @override
-  List<Object?> get props => [
-    contacts,
-    isLoading,
-    isLoadingMore,
-    isRefreshing,
-    hasMore,
-    query,
-    error,
-  ];
-}
 
 class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
   final ContactRepository repository;
@@ -147,16 +71,22 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
     ContactsLoadMoreRequested event,
     Emitter<ContactsState> emit,
   ) async {
-    if (state.isLoadingMore || !state.hasMore || state.query.isNotEmpty) return;
+    if (state.isLoadingMore ||
+        state.isLoading ||
+        state.isRefreshing ||
+        !state.hasMore ||
+        state.query.isNotEmpty) {
+      return;
+    }
     emit(state.copyWith(isLoadingMore: true));
     try {
       final contacts = await repository.loadMore(limit: 20, skip: _loadedCount);
-      _loadedCount = contacts.length;
+      _loadedCount += contacts.length;
       emit(
         state.copyWith(
-          contacts: contacts,
+          contacts: [...state.contacts, ...contacts],
           isLoadingMore: false,
-          hasMore: contacts.length > state.contacts.length,
+          hasMore: contacts.length >= 20,
           error: null,
         ),
       );
@@ -170,14 +100,13 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
     Emitter<ContactsState> emit,
   ) async {
     _debounce?.cancel();
-    final completer = Completer<void>();
     _debounce = Timer(const Duration(milliseconds: 350), () async {
       emit(state.copyWith(query: event.query, isLoading: true, error: null));
       try {
         final contacts = await repository
             .watchContacts(query: event.query)
             .first;
-        if (event.query == state.query) {
+        if (!emit.isDone && event.query == state.query) {
           emit(
             state.copyWith(
               contacts: contacts,
@@ -188,13 +117,11 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
           );
         }
       } catch (error) {
-        if (event.query == state.query) {
+        if (!emit.isDone && event.query == state.query) {
           emit(state.copyWith(isLoading: false, error: error.toString()));
         }
       }
-      completer.complete();
     });
-    await completer.future;
   }
 
   Future<void> _onDelete(

@@ -38,11 +38,14 @@ class ContactRepositoryImpl implements ContactRepository {
         final remoteUsers = await remote.fetchUsers(limit: limit, skip: skip);
         await local.upsertContacts(remoteUsers);
         _notify();
+        return remoteUsers;
       } on AppException {
-        // The cache remains the source of truth.
+        rethrow;
       }
     }
-    return local.searchContacts('');
+    final cached = await local.searchContacts('');
+    if (skip > cached.length) return <Contact>[];
+    return cached.skip(skip).take(limit).toList();
   }
 
   @override
@@ -52,11 +55,14 @@ class ContactRepositoryImpl implements ContactRepository {
         final remoteUsers = await remote.fetchUsers(limit: limit, skip: skip);
         await local.upsertContacts(remoteUsers);
         _notify();
+        return remoteUsers;
       } on AppException {
-        // Keep serving the local database.
+        rethrow;
       }
     }
-    return local.searchContacts('');
+    final cached = await local.searchContacts('');
+    if (skip >= cached.length) return <Contact>[];
+    return cached.skip(skip).take(limit).toList();
   }
 
   @override
