@@ -8,6 +8,7 @@ class ContactsState extends Equatable {
   final bool isRefreshing;
   final bool hasMore;
   final int failedSyncCount;
+  final String? loadMoreError;
   final String query;
   final String? error;
 
@@ -18,6 +19,7 @@ class ContactsState extends Equatable {
     this.isRefreshing = false,
     this.hasMore = true,
     this.failedSyncCount = 0,
+    this.loadMoreError,
     this.query = '',
     this.error,
   });
@@ -29,6 +31,7 @@ class ContactsState extends Equatable {
     bool? isRefreshing,
     bool? hasMore,
     int? failedSyncCount,
+    String? loadMoreError,
     String? query,
     String? error,
   }) {
@@ -39,6 +42,7 @@ class ContactsState extends Equatable {
       isRefreshing: isRefreshing ?? this.isRefreshing,
       hasMore: hasMore ?? this.hasMore,
       failedSyncCount: failedSyncCount ?? this.failedSyncCount,
+      loadMoreError: loadMoreError,
       query: query ?? this.query,
       error: error,
     );
@@ -52,6 +56,7 @@ class ContactsState extends Equatable {
     isRefreshing,
     hasMore,
     failedSyncCount,
+    loadMoreError,
     query,
     error,
   ];

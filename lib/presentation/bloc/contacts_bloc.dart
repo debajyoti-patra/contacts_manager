@@ -10,8 +10,8 @@ import '../../domain/repositories/contact_repository.dart';
 class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
   final ContactRepository repository;
   StreamSubscription<List<Contact>>? _watchSubscription;
-  Timer? _debounce;
   int _loadedCount = 0;
+  int _searchSequence = 0;
 
   ContactsBloc(this.repository) : super(const ContactsState()) {
     on<ContactsLoadRequested>(_onLoad);
@@ -21,7 +21,12 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
     on<ContactsDeleted>(_onDelete);
     on<ContactsLocalContactsChanged>(_onLocalContactsChanged);
 
+    var isInitialSnapshot = true;
     _watchSubscription = repository.watchContacts().listen((contacts) {
+      if (isInitialSnapshot) {
+        isInitialSnapshot = false;
+        return;
+      }
       add(ContactsLocalContactsChanged(contacts));
     });
   }
@@ -108,10 +113,11 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
         state.isLoading ||
         state.isRefreshing ||
         !state.hasMore ||
-        state.query.isNotEmpty) {
+        state.query.isNotEmpty ||
+        (state.loadMoreError != null && !event.retry)) {
       return;
     }
-    emit(state.copyWith(isLoadingMore: true));
+    emit(state.copyWith(isLoadingMore: true, loadMoreError: null));
     try {
       final contacts = await repository.loadMore(limit: 20, skip: _loadedCount);
       _loadedCount += contacts.length;
@@ -124,11 +130,13 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
           contacts: [...state.contacts, ...newContacts],
           isLoadingMore: false,
           hasMore: contacts.length >= 20,
-          error: null,
+          loadMoreError: null,
         ),
       );
     } catch (error) {
-      emit(state.copyWith(isLoadingMore: false, error: error.toString()));
+      emit(
+        state.copyWith(isLoadingMore: false, loadMoreError: error.toString()),
+      );
     }
   }
 
@@ -136,34 +144,34 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
     ContactsSearchRequested event,
     Emitter<ContactsState> emit,
   ) async {
-    _debounce?.cancel();
+    final sequence = ++_searchSequence;
     emit(state.copyWith(query: event.query, error: null));
-    _debounce = Timer(const Duration(milliseconds: 350), () async {
-      emit(state.copyWith(query: event.query, isLoading: true, error: null));
-      try {
-        final page = event.query.trim().isEmpty
-            ? await repository.refreshContacts(limit: 20, skip: 0)
-            : await repository.watchContacts(query: event.query).first;
-        final contacts = event.query.trim().isEmpty
-            ? await _includeUnsynced(page)
-            : page;
-        if (!emit.isDone && event.query == state.query) {
-          _loadedCount = page.length;
-          emit(
-            state.copyWith(
-              contacts: contacts,
-              isLoading: false,
-              hasMore: event.query.trim().isEmpty && page.length >= 20,
-              error: null,
-            ),
-          );
-        }
-      } catch (error) {
-        if (!emit.isDone && event.query == state.query) {
-          emit(state.copyWith(isLoading: false, error: error.toString()));
-        }
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    if (emit.isDone || sequence != _searchSequence) return;
+    emit(state.copyWith(query: event.query, isLoading: true, error: null));
+    try {
+      final page = event.query.trim().isEmpty
+          ? await repository.refreshContacts(limit: 20, skip: 0)
+          : await repository.watchContacts(query: event.query).first;
+      final contacts = event.query.trim().isEmpty
+          ? await _includeUnsynced(page)
+          : page;
+      if (!emit.isDone && sequence == _searchSequence) {
+        _loadedCount = page.length;
+        emit(
+          state.copyWith(
+            contacts: contacts,
+            isLoading: false,
+            hasMore: event.query.trim().isEmpty && page.length >= 20,
+            error: null,
+          ),
+        );
       }
-    });
+    } catch (error) {
+      if (!emit.isDone && sequence == _searchSequence) {
+        emit(state.copyWith(isLoading: false, error: error.toString()));
+      }
+    }
   }
 
   Future<void> _onDelete(
@@ -228,7 +236,6 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
 
   @override
   Future<void> close() {
-    _debounce?.cancel();
     _watchSubscription?.cancel();
     return super.close();
   }

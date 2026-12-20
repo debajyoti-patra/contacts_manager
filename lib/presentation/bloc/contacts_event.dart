@@ -12,7 +12,13 @@ class ContactsLoadRequested extends ContactsEvent {}
 
 class ContactsRefreshRequested extends ContactsEvent {}
 
-class ContactsLoadMoreRequested extends ContactsEvent {}
+class ContactsLoadMoreRequested extends ContactsEvent {
+  final bool retry;
+  const ContactsLoadMoreRequested({this.retry = false});
+
+  @override
+  List<Object?> get props => [retry];
+}
 
 class ContactsSearchRequested extends ContactsEvent {
   final String query;

@@ -105,6 +105,8 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
               Text(
                 contact.fullName.isEmpty ? 'Unnamed contact' : contact.fullName,
                 textAlign: TextAlign.center,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               const SizedBox(height: 24),

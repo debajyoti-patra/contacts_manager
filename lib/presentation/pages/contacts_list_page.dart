@@ -25,6 +25,7 @@ class _ContactsListPageState extends State<ContactsListPage> {
   }
 
   void _onScroll() {
+    if (context.read<ContactsBloc>().state.loadMoreError != null) return;
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent - 300) {
       context.read<ContactsBloc>().add(ContactsLoadMoreRequested());
@@ -72,6 +73,23 @@ class _ContactsListPageState extends State<ContactsListPage> {
                     ),
                     leading: const Icon(Icons.sync_problem),
                     actions: const [],
+                  )
+                : const SizedBox.shrink(),
+          ),
+          BlocBuilder<ContactsBloc, ContactsState>(
+            builder: (context, state) =>
+                state.error != null && state.contacts.isNotEmpty
+                ? MaterialBanner(
+                    content: Text(state.error!),
+                    leading: const Icon(Icons.cloud_off),
+                    actions: [
+                      TextButton(
+                        onPressed: () => context.read<ContactsBloc>().add(
+                          ContactsLoadRequested(),
+                        ),
+                        child: const Text('Retry'),
+                      ),
+                    ],
                   )
                 : const SizedBox.shrink(),
           ),
@@ -144,9 +162,36 @@ class _ContactsListPageState extends State<ContactsListPage> {
                     controller: _scrollController,
                     physics: const AlwaysScrollableScrollPhysics(),
                     itemCount:
-                        state.contacts.length + (state.isLoadingMore ? 1 : 0),
+                        state.contacts.length +
+                        (state.isLoadingMore || state.loadMoreError != null
+                            ? 1
+                            : 0),
                     itemBuilder: (context, index) {
                       if (index == state.contacts.length) {
+                        if (state.loadMoreError != null) {
+                          return Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              children: [
+                                Text(
+                                  'Could not load more contacts: '
+                                  '${state.loadMoreError}',
+                                  textAlign: TextAlign.center,
+                                ),
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      context.read<ContactsBloc>().add(
+                                        const ContactsLoadMoreRequested(
+                                          retry: true,
+                                        ),
+                                      ),
+                                  icon: const Icon(Icons.refresh),
+                                  label: const Text('Retry'),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
                         return const Padding(
                           padding: EdgeInsets.all(16),
                           child: Center(
