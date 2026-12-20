@@ -31,6 +31,21 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
   ) async {
     emit(state.copyWith(isLoading: state.contacts.isEmpty, error: null));
     try {
+      if (state.query.isNotEmpty) {
+        final contacts = await repository
+            .watchContacts(query: state.query)
+            .first;
+        _loadedCount = contacts.length;
+        emit(
+          state.copyWith(
+            contacts: contacts,
+            isLoading: false,
+            hasMore: false,
+            error: null,
+          ),
+        );
+        return;
+      }
       final contacts = await repository.refreshContacts(limit: 20, skip: 0);
       _loadedCount = contacts.length;
       emit(
@@ -52,6 +67,21 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
   ) async {
     emit(state.copyWith(isRefreshing: true, error: null));
     try {
+      if (state.query.isNotEmpty) {
+        final contacts = await repository
+            .watchContacts(query: state.query)
+            .first;
+        _loadedCount = contacts.length;
+        emit(
+          state.copyWith(
+            contacts: contacts,
+            isRefreshing: false,
+            hasMore: false,
+            error: null,
+          ),
+        );
+        return;
+      }
       final contacts = await repository.refreshContacts(limit: 20, skip: 0);
       _loadedCount = contacts.length;
       emit(
@@ -100,18 +130,20 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
     Emitter<ContactsState> emit,
   ) async {
     _debounce?.cancel();
+    emit(state.copyWith(query: event.query, error: null));
     _debounce = Timer(const Duration(milliseconds: 350), () async {
       emit(state.copyWith(query: event.query, isLoading: true, error: null));
       try {
-        final contacts = await repository
-            .watchContacts(query: event.query)
-            .first;
+        final contacts = event.query.trim().isEmpty
+            ? await repository.refreshContacts(limit: 20, skip: 0)
+            : await repository.watchContacts(query: event.query).first;
         if (!emit.isDone && event.query == state.query) {
+          _loadedCount = contacts.length;
           emit(
             state.copyWith(
               contacts: contacts,
               isLoading: false,
-              hasMore: false,
+              hasMore: event.query.trim().isEmpty && contacts.length >= 20,
               error: null,
             ),
           );

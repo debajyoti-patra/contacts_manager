@@ -116,4 +116,28 @@ void main() {
       ),
     ).called(1);
   });
+
+  test(
+    'offline search reads matching contacts from the local database',
+    () async {
+      when(() => connectivity.isOnline).thenAnswer((_) async => false);
+      when(() => local.searchContacts('ada')).thenAnswer(
+        (_) async => const [
+          ContactModel(
+            id: '1',
+            firstName: 'Ada',
+            lastName: 'Lovelace',
+            email: 'ada@example.com',
+            phone: '',
+          ),
+        ],
+      );
+
+      final results = await repository.watchContacts(query: 'ada').first;
+
+      expect(results, hasLength(1));
+      expect(results.first.fullName, 'Ada Lovelace');
+      verify(() => local.searchContacts('ada')).called(1);
+    },
+  );
 }
