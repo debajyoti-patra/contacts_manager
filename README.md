@@ -1,73 +1,96 @@
 # Contacts Manager
 
-Offline-first Flutter contacts application for the take-home assignment.
+A Flutter contacts app with paginated browsing, search, contact editing, and offline changes that sync when a connection is available.
 
-## Environment
+## Requirements
 
-- Flutter: **3.47.4 stable**
-- Dart: **3.13.3**
-- Android SDK/Android Studio for Android builds
+- Flutter **3.47.4 stable**
+- Dart **3.13.3**
+- Android Studio and an Android SDK for Android builds
 
-## Setup
+## Run it
+
+From the project directory:
 
 ```bash
 flutter pub get
 flutter run
 ```
 
-Build the APK:
+To build a debug APK:
 
 ```bash
 flutter build apk --debug
 ```
 
-Analyze and test:
+## How it is put together
+
+```text
+Screens and BLoC
+      |
+Domain entities and repository contract
+      |
+Repository implementation
+   /             \
+SQLite          Dio API
+```
+
+The UI talks to the domain repository rather than making HTTP calls itself. The repository coordinates the local database, remote API, connectivity checks, and sync queue. The main folders are:
+
+- `lib/presentation`: screens and BLoC events/state
+- `lib/domain`: contact entity and repository contract
+- `lib/data/local`: SQLite database and pending-sync queue
+- `lib/data/remote`: API requests
+- `lib/data/repositories`: local/remote coordination
+
+`get_it` wires up dependencies, and `go_router` handles navigation.
+
+## State and storage
+
+The contacts screens use BLoC. Keeping screen state in events and states makes loading, pagination, search, errors, and refreshes easier to reason about and test.
+
+SQLite (`sqflite`) is the app's local source of truth. API pages are saved to SQLite before being shown, and search runs against the database. If a detail record is not cached, the repository fetches it, saves it, and reads it back locally. This also lets the app show cached contacts when offline.
+
+## Offline changes and conflicts
+
+Create, edit, and delete operations update SQLite and the sync queue together in a database transaction. A contact is marked `pending` until its queued operation succeeds; failed operations mark the contact `failed` and are shown in the list. Deletes have no visible row to mark, so the list shows a count of queued failures instead.
+
+The queue is flushed when the app starts, when connectivity returns, and after an online edit. Failed operations stay queued and retry with exponential delays, starting at two seconds and capped at 64 seconds. Retry attempts and their next eligible time are stored in SQLite.
+
+For example, if a new contact is created offline and then edited before syncing, the queued create is updated with the latest contact values rather than adding a separate update. If that contact is deleted before it has synced, the local row and queued create are both removed. For an existing contact edited and then deleted offline, the pending update is replaced with a delete; the delete wins.
+
+## Tests
+
+Run the complete test suite with:
+
+```bash
+flutter test
+```
+
+This covers repository/sync paths, offline behavior, failures, search timing, pagination retry, form validation, duplicate saves, and selected layout cases. To regenerate line coverage:
+
+```bash
+flutter test --coverage
+```
+
+The latest data/domain line-coverage run measured **about 31% (96 of 314 executable lines)**. It is an approximate line metric; some database and network integration behavior is mocked rather than exercised against a live service.
+
+## What is included
+
+Implemented: paginated contacts, debounced name/email search, pull-to-refresh, contact detail/create/edit/delete, inline validation, SQLite caching, offline mutations, queued sync with retries, and loading/empty/error states.
+
+Not included: automated tests against a live API or real connectivity changes, and production server-side conflict resolution.
+
+## Assumptions and known limitations
+
+- The sample API is DummyJSON. Its create, update, and delete endpoints simulate responses and do not persist changes. SQLite is therefore authoritative for app-created or edited records; a fresh installation cannot recover those changes from DummyJSON.
+- When the app is offline and the local database has no contacts, the list shows its empty state. Pull-to-refresh fetches contacts once the device is online. Reconnecting currently resumes queued writes but does not automatically refresh the contacts list.
+- Retry delays are capped, but retries do not stop after a fixed number of attempts. Failed operations remain queued until they succeed or the user removes the affected contact.
+- Rotation and large-text layouts have widget-level size tests, but behavior has not been verified on every physical device.
+
+For local checks, run:
 
 ```bash
 flutter analyze
 flutter test
 ```
-
-## Architecture
-
-```text
-presentation (BLoC + widgets)
-  -> domain (entities + repository interface)
-  -> data (repository implementation + Dio + SQLite)
-```
-
-- `lib/domain` contains entities and repository contracts.
-- `lib/data/remote` contains Dio networking.
-- `lib/data/local` contains SQLite and sync queue persistence.
-- `lib/data/repositories` coordinates remote, local, connectivity, and sync.
-- `lib/presentation` contains BLoC state and screens.
-- `get_it` is the composition root/DI container.
-- `go_router` owns app routes.
-
-## State and storage choices
-
-BLoC was chosen because events and immutable states make pagination, search, refresh, loading, error, and optimistic mutations explicit and testable. SQLite through `sqflite` is the persistent source of truth. Dio provides timeout-aware typed networking and `connectivity_plus` observes availability.
-
-## Sync and conflict behavior
-
-SQLite is the source of truth for reads. Network pages are written to SQLite first, and the repository returns the corresponding stored records to the UI. Detail reads are served from SQLite when cached; a cache miss is fetched, stored, and then read back from SQLite. Search always queries SQLite, including when online.
-
-Mutations update SQLite and enqueue `create`, `update`, or `delete` before attempting network synchronization. Contacts show `pending`, `synced`, or `failed`; failed operations are also reported in a persistent list banner. The queue flushes at startup, after connectivity returns, and after online mutations. Failures are retried automatically with exponential delays (2, 4, 8... up to 64 seconds); a failed contact retains its queue entry and can be retried later.
-
-Conflict/ordering cases: if an unsynced contact is created then edited, the pending create payload is replaced with the latest values, even if its retry is waiting for backoff. Deleting that unsynced contact removes the create queue item and local row, so no unnecessary server delete is sent. For an existing contact edited then deleted offline, the pending update is removed and replaced by one delete operation; deletion wins and the row disappears locally immediately.
-
-## Testing
-
-The test command is:
-
-```bash
-flutter test
-```
-
-Approximate coverage: data/domain core paths roughly 45-55%. The suite covers offline creation and sync failure, plus form validation.
-
-## Completion and assumptions
-
-Completed: pagination, refresh, search, detail, create/edit/delete, SQLite cache, sync queue, optimistic UI, validation, and distinct loading/empty/error states.
-
-DummyJSON create/update/delete endpoints are simulated and do not persist server-side. App-created records therefore remain authoritative in the local SQLite database, and remote IDs for newly created records are acknowledged only as a simulated sync result.

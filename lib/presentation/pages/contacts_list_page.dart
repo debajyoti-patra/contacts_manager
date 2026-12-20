@@ -46,173 +46,179 @@ class _ContactsListPageState extends State<ContactsListPage> {
         onPressed: () => context.push('/contacts/new'),
         child: const Icon(Icons.add),
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: TextField(
-              key: const Key('search-field'),
-              decoration: InputDecoration(
-                hintText: 'Search name or email',
-                prefixIcon: const Icon(Icons.search),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+      body: BlocBuilder<ContactsBloc, ContactsState>(
+        builder: (context, state) {
+          final slivers = <Widget>[
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: TextField(
+                  key: const Key('search-field'),
+                  decoration: InputDecoration(
+                    hintText: 'Search name or email',
+                    prefixIcon: const Icon(Icons.search),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onChanged: (value) => context.read<ContactsBloc>().add(
+                    ContactsSearchRequested(value),
+                  ),
                 ),
               ),
-              onChanged: (value) => context.read<ContactsBloc>().add(
-                ContactsSearchRequested(value),
-              ),
             ),
-          ),
-          BlocBuilder<ContactsBloc, ContactsState>(
-            builder: (context, state) => state.failedSyncCount > 0
-                ? MaterialBanner(
-                    content: Text(
-                      '${state.failedSyncCount} change(s) could not sync yet. '
-                      'They will retry automatically.',
-                    ),
-                    leading: const Icon(Icons.sync_problem),
-                    actions: const [],
-                  )
-                : const SizedBox.shrink(),
-          ),
-          BlocBuilder<ContactsBloc, ContactsState>(
-            builder: (context, state) =>
-                state.error != null && state.contacts.isNotEmpty
-                ? MaterialBanner(
-                    content: Text(state.error!),
-                    leading: const Icon(Icons.cloud_off),
-                    actions: [
-                      TextButton(
-                        onPressed: () => context.read<ContactsBloc>().add(
-                          ContactsLoadRequested(),
+          ];
+
+          if (state.failedSyncCount > 0) {
+            final colors = Theme.of(context).colorScheme;
+            slivers.add(
+              SliverToBoxAdapter(
+                child: Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.symmetric(horizontal: 16),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: colors.errorContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.sync_problem, color: colors.onErrorContainer),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          '${state.failedSyncCount} change(s) could not sync yet. '
+                          'They will retry automatically.',
+                          style: TextStyle(color: colors.onErrorContainer),
                         ),
-                        child: const Text('Retry'),
                       ),
                     ],
-                  )
-                : const SizedBox.shrink(),
-          ),
-          Expanded(
-            child: BlocBuilder<ContactsBloc, ContactsState>(
-              builder: (context, state) {
-                if (state.isLoading && state.contacts.isEmpty) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (state.error != null && state.contacts.isEmpty) {
-                  return RefreshIndicator(
-                    onRefresh: () async {
-                      context.read<ContactsBloc>().add(
-                        ContactsRefreshRequested(),
-                      );
-                    },
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      children: [
-                        SizedBox(
-                          height: MediaQuery.sizeOf(context).height * 0.6,
-                          child: _ErrorState(
-                            message: state.error!,
-                            onRetry: () => context.read<ContactsBloc>().add(
-                              ContactsLoadRequested(),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }
-                if (state.contacts.isEmpty) {
-                  return RefreshIndicator(
-                    onRefresh: () async {
-                      context.read<ContactsBloc>().add(
-                        ContactsRefreshRequested(),
-                      );
-                    },
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      children: [
-                        const SizedBox(height: 180),
-                        Center(
-                          key: const Key('empty-contacts-state'),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.person_off_outlined,
-                                size: 48,
-                                color: Theme.of(context).colorScheme.outline,
-                              ),
-                              const SizedBox(height: 12),
-                              const Text('No contacts found'),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }
-                return RefreshIndicator(
-                  onRefresh: () async {
-                    context.read<ContactsBloc>().add(
-                      ContactsRefreshRequested(),
-                    );
-                  },
-                  child: ListView.builder(
-                    controller: _scrollController,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    itemCount:
-                        state.contacts.length +
-                        (state.isLoadingMore || state.loadMoreError != null
-                            ? 1
-                            : 0),
-                    itemBuilder: (context, index) {
-                      if (index == state.contacts.length) {
-                        if (state.loadMoreError != null) {
-                          return Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              children: [
-                                Text(
-                                  'Could not load more contacts: '
-                                  '${state.loadMoreError}',
-                                  textAlign: TextAlign.center,
-                                ),
-                                TextButton.icon(
-                                  onPressed: () =>
-                                      context.read<ContactsBloc>().add(
-                                        const ContactsLoadMoreRequested(
-                                          retry: true,
-                                        ),
-                                      ),
-                                  icon: const Icon(Icons.refresh),
-                                  label: const Text('Retry'),
-                                ),
-                              ],
-                            ),
-                          );
-                        }
-                        return const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Center(
-                            key: Key('contacts-loading-more'),
-                            child: SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          ),
-                        );
-                      }
-                      final contact = state.contacts[index];
-                      return _ContactTile(contact: contact);
-                    },
                   ),
-                );
-              },
+                ),
+              ),
+            );
+          }
+
+          if (state.error != null && state.contacts.isNotEmpty) {
+            slivers.add(
+              SliverToBoxAdapter(
+                child: MaterialBanner(
+                  content: Text(state.error!),
+                  leading: const Icon(Icons.cloud_off),
+                  actions: [
+                    TextButton(
+                      onPressed: () => context.read<ContactsBloc>().add(
+                        ContactsLoadRequested(),
+                      ),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          if (state.isLoading && state.contacts.isEmpty) {
+            slivers.add(
+              const SliverFillRemaining(
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            );
+          } else if (state.error != null && state.contacts.isEmpty) {
+            slivers.add(
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: _ErrorState(
+                  message: state.error!,
+                  onRetry: () =>
+                      context.read<ContactsBloc>().add(ContactsLoadRequested()),
+                ),
+              ),
+            );
+          } else if (state.contacts.isEmpty) {
+            slivers.add(
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Column(
+                    key: const Key('empty-contacts-state'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.person_off_outlined,
+                        size: 48,
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text('No contacts found'),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          } else {
+            slivers.add(
+              SliverList.builder(
+                itemCount: state.contacts.length,
+                itemBuilder: (context, index) =>
+                    _ContactTile(contact: state.contacts[index]),
+              ),
+            );
+            if (state.loadMoreError != null) {
+              slivers.add(
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: [
+                        Text(
+                          'Could not load more contacts: '
+                          '${state.loadMoreError}',
+                          textAlign: TextAlign.center,
+                        ),
+                        TextButton.icon(
+                          onPressed: () => context.read<ContactsBloc>().add(
+                            const ContactsLoadMoreRequested(retry: true),
+                          ),
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Retry'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            } else if (state.isLoadingMore) {
+              slivers.add(
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Center(
+                      key: Key('contacts-loading-more'),
+                      child: SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+          }
+
+          return RefreshIndicator(
+            onRefresh: () async {
+              context.read<ContactsBloc>().add(ContactsRefreshRequested());
+            },
+            child: CustomScrollView(
+              controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: slivers,
             ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
