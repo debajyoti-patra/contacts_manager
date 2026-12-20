@@ -27,6 +27,7 @@ class _ContactsManagerAppState extends State<ContactsManagerApp> {
   void initState() {
     super.initState();
     final repository = getIt<ContactRepository>();
+    unawaited(repository.flushSyncQueue());
     _connectivitySubscription = getIt<ConnectivityService>().onStatusChanged
         .listen((online) {
           if (online) unawaited(repository.flushSyncQueue());

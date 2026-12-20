@@ -82,6 +82,79 @@ class AppDatabase {
     );
   }
 
+  Future<void> upsertContactAndQueue(
+    Contact contact, {
+    required String operation,
+    required String payload,
+  }) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final queued = await txn.query(
+        'sync_queue',
+        columns: ['operation'],
+        where: 'contactId = ?',
+        whereArgs: [contact.id],
+      );
+      final isQueuedCreate = queued.any(
+        (item) => item['operation'] == 'create',
+      );
+      final queuedOperation = operation == 'update' && isQueuedCreate
+          ? 'create'
+          : operation;
+
+      await txn.insert(
+        'contacts',
+        _contactMap(contact),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.delete(
+        'sync_queue',
+        where: 'contactId = ?',
+        whereArgs: [contact.id],
+      );
+      await txn.insert('sync_queue', {
+        'contactId': contact.id,
+        'operation': queuedOperation,
+        'payload': payload,
+        'attempts': 0,
+        'nextRetryAt': 0,
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+      });
+    });
+  }
+
+  Future<void> deleteContactAndQueue(String contactId) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final queued = await txn.query(
+        'sync_queue',
+        columns: ['operation'],
+        where: 'contactId = ?',
+        whereArgs: [contactId],
+      );
+      final isQueuedCreate = queued.any(
+        (item) => item['operation'] == 'create',
+      );
+
+      await txn.delete('contacts', where: 'id = ?', whereArgs: [contactId]);
+      await txn.delete(
+        'sync_queue',
+        where: 'contactId = ?',
+        whereArgs: [contactId],
+      );
+      if (!isQueuedCreate) {
+        await txn.insert('sync_queue', {
+          'contactId': contactId,
+          'operation': 'delete',
+          'payload': null,
+          'attempts': 0,
+          'nextRetryAt': 0,
+          'createdAt': DateTime.now().millisecondsSinceEpoch,
+        });
+      }
+    });
+  }
+
   Future<void> deleteContact(String id) async {
     final db = await database;
     await db.delete('contacts', where: 'id = ?', whereArgs: [id]);
@@ -101,6 +174,20 @@ class AppDatabase {
     return rows.map(_contactFromMap).toList();
   }
 
+  Future<List<ContactModel>> getContactsPage({
+    required int limit,
+    required int offset,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'contacts',
+      orderBy: 'firstName COLLATE NOCASE, lastName COLLATE NOCASE, id',
+      limit: limit,
+      offset: offset,
+    );
+    return rows.map(_contactFromMap).toList();
+  }
+
   Future<ContactModel?> getContact(String id) async {
     final db = await database;
     final rows = await db.query(
@@ -112,45 +199,6 @@ class AppDatabase {
     return rows.isEmpty ? null : _contactFromMap(rows.first);
   }
 
-  Future<void> enqueue({
-    required String contactId,
-    required String operation,
-    String? payload,
-  }) async {
-    final db = await database;
-    await db.delete(
-      'sync_queue',
-      where: 'contactId = ? AND operation = ?',
-      whereArgs: [contactId, operation],
-    );
-    await db.insert('sync_queue', {
-      'contactId': contactId,
-      'operation': operation,
-      'payload': payload,
-      'attempts': 0,
-      'nextRetryAt': 0,
-      'createdAt': DateTime.now().millisecondsSinceEpoch,
-    });
-  }
-
-  Future<void> removeQueuedCreate(String contactId) async {
-    final db = await database;
-    await db.delete(
-      'sync_queue',
-      where: 'contactId = ?',
-      whereArgs: [contactId],
-    );
-  }
-
-  Future<void> removeQueuedContact(String contactId) async {
-    final db = await database;
-    await db.delete(
-      'sync_queue',
-      where: 'contactId = ?',
-      whereArgs: [contactId],
-    );
-  }
-
   Future<List<Map<String, Object?>>> getPendingQueue() async {
     final db = await database;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -160,6 +208,24 @@ class AppDatabase {
       whereArgs: [now],
       orderBy: 'createdAt ASC, id ASC',
     );
+  }
+
+  Future<int?> getNextRetryAt() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT MIN(nextRetryAt) AS nextRetryAt FROM sync_queue WHERE attempts > 0',
+    );
+    return rows.first['nextRetryAt'] as int?;
+  }
+
+  Future<int> failedSyncCount() async {
+    final db = await database;
+    return Sqflite.firstIntValue(
+          await db.rawQuery(
+            'SELECT COUNT(*) FROM sync_queue WHERE attempts > 0',
+          ),
+        ) ??
+        0;
   }
 
   Future<void> updateQueueAttempt(int id, int attempts, int nextRetryAt) async {

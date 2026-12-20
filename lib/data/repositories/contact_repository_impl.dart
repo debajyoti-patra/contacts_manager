@@ -14,6 +14,8 @@ class ContactRepositoryImpl implements ContactRepository {
   final ConnectivityService connectivity;
   final StreamController<List<Contact>> _contactsController =
       StreamController.broadcast();
+  Timer? _retryTimer;
+  bool _isFlushing = false;
 
   ContactRepositoryImpl({
     required this.local,
@@ -37,14 +39,14 @@ class ContactRepositoryImpl implements ContactRepository {
       try {
         final remoteUsers = await remote.fetchUsers(limit: limit, skip: skip);
         await local.upsertContacts(remoteUsers);
-        return remoteUsers;
+        return await _readFetchedContacts(remoteUsers);
       } on AppException {
-        rethrow;
+        final cached = await local.getContactsPage(limit: limit, offset: skip);
+        if (cached.isEmpty) rethrow;
+        return cached;
       }
     }
-    final cached = await local.searchContacts('');
-    if (skip > cached.length) return <Contact>[];
-    return cached.skip(skip).take(limit).toList();
+    return local.getContactsPage(limit: limit, offset: skip);
   }
 
   @override
@@ -53,14 +55,23 @@ class ContactRepositoryImpl implements ContactRepository {
       try {
         final remoteUsers = await remote.fetchUsers(limit: limit, skip: skip);
         await local.upsertContacts(remoteUsers);
-        return remoteUsers;
+        return await _readFetchedContacts(remoteUsers);
       } on AppException {
-        rethrow;
+        final cached = await local.getContactsPage(limit: limit, offset: skip);
+        if (cached.isEmpty) rethrow;
+        return cached;
       }
     }
-    final cached = await local.searchContacts('');
-    if (skip >= cached.length) return <Contact>[];
-    return cached.skip(skip).take(limit).toList();
+    return local.getContactsPage(limit: limit, offset: skip);
+  }
+
+  Future<List<Contact>> _readFetchedContacts(List<Contact> fetched) async {
+    final contacts = <Contact>[];
+    for (final item in fetched) {
+      final contact = await local.getContact(item.id);
+      if (contact != null) contacts.add(contact);
+    }
+    return contacts;
   }
 
   @override
@@ -69,138 +80,124 @@ class ContactRepositoryImpl implements ContactRepository {
     if (cached != null) return cached;
     if (!await connectivity.isOnline) return null;
     final remoteContact = await remote.getUser(id);
-    if (remoteContact != null) await local.upsertContact(remoteContact);
-    return remoteContact;
+    if (remoteContact == null) return null;
+    await local.upsertContact(remoteContact);
+    return local.getContact(id);
   }
 
   @override
+  Future<int> failedSyncCount() => local.failedSyncCount();
+
+  @override
   Future<Contact> createContact(Contact contact) async {
-    final isOnline = await connectivity.isOnline;
-    final localContact = Contact(
-      id: contact.id,
-      firstName: contact.firstName,
-      lastName: contact.lastName,
-      email: contact.email,
-      phone: contact.phone,
-      imageUrl: contact.imageUrl,
-      address: contact.address,
-      syncStatus: isOnline ? SyncStatus.synced : SyncStatus.pending,
-    );
-    await local.upsertContact(localContact);
-    await local.enqueue(
-      contactId: contact.id,
+    final localContact = contact.copyWith(syncStatus: SyncStatus.pending);
+    await local.upsertContactAndQueue(
+      localContact,
       operation: 'create',
       payload: jsonEncode(localContactToPayload(localContact)),
     );
     _notify();
-    if (isOnline) await flushSyncQueue();
-    return localContact;
+    if (await connectivity.isOnline) await flushSyncQueue();
+    return await local.getContact(contact.id) ?? localContact;
   }
 
   @override
   Future<Contact> updateContact(Contact contact) async {
-    final pendingCreate = await _hasPendingOperation(contact.id, 'create');
-    final isOnline = await connectivity.isOnline;
-    final localContact = Contact(
-      id: contact.id,
-      firstName: contact.firstName,
-      lastName: contact.lastName,
-      email: contact.email,
-      phone: contact.phone,
-      imageUrl: contact.imageUrl,
-      address: contact.address,
-      syncStatus: isOnline ? SyncStatus.synced : SyncStatus.pending,
+    final localContact = contact.copyWith(syncStatus: SyncStatus.pending);
+    await local.upsertContactAndQueue(
+      localContact,
+      operation: 'update',
+      payload: jsonEncode(localContactToPayload(localContact)),
     );
-    await local.upsertContact(localContact);
-    if (pendingCreate) {
-      await local.enqueue(
-        contactId: contact.id,
-        operation: 'create',
-        payload: jsonEncode(localContactToPayload(localContact)),
-      );
-    } else {
-      await local.enqueue(
-        contactId: contact.id,
-        operation: 'update',
-        payload: jsonEncode(localContactToPayload(localContact)),
-      );
-    }
     _notify();
-    if (isOnline) await flushSyncQueue();
-    return localContact;
+    if (await connectivity.isOnline) await flushSyncQueue();
+    return await local.getContact(contact.id) ?? localContact;
   }
 
   @override
   Future<void> deleteContact(String id) async {
-    final isUnsyncedCreate = await _hasPendingOperation(id, 'create');
-    await local.deleteContact(id);
-    if (isUnsyncedCreate) {
-      await local.removeQueuedCreate(id);
-    } else {
-      await local.removeQueuedContact(id);
-      await local.enqueue(contactId: id, operation: 'delete');
-    }
+    await local.deleteContactAndQueue(id);
     _notify();
     if (await connectivity.isOnline) unawaited(flushSyncQueue());
   }
 
-  Future<bool> _hasPendingOperation(String id, String operation) async {
-    final pending = await local.getPendingQueue();
-    return pending.any(
-      (item) => item['contactId'] == id && item['operation'] == operation,
-    );
-  }
-
   @override
   Future<void> flushSyncQueue() async {
-    if (!await connectivity.isOnline) return;
-    final queue = await local.getPendingQueue();
-    for (final item in queue) {
-      final id = item['id'] as int;
-      final contactId = item['contactId'] as String;
-      final operation = item['operation'] as String;
-      final payload = item['payload'] as String?;
-      final attempts = item['attempts'] as int;
-      try {
-        switch (operation) {
-          case 'create':
-            final sent = await remote.createUser(
-              jsonDecode(payload!) as Map<String, dynamic>,
-            );
-            await local.deleteContact(contactId);
-            await local.upsertContact(
-              sent.copyWith(syncStatus: SyncStatus.synced),
-            );
-            break;
-          case 'update':
-            final sent = await remote.updateUser(
-              contactId,
-              jsonDecode(payload!) as Map<String, dynamic>,
-            );
-            await local.upsertContact(
-              sent.copyWith(syncStatus: SyncStatus.synced),
-            );
-            break;
-          case 'delete':
-            await remote.deleteUser(contactId);
-            await local.deleteContact(contactId);
-            break;
+    if (_isFlushing || !await connectivity.isOnline) return;
+    _isFlushing = true;
+    try {
+      final queue = await local.getPendingQueue();
+      for (final item in queue) {
+        final id = item['id'] as int;
+        final contactId = item['contactId'] as String;
+        final operation = item['operation'] as String;
+        final payload = item['payload'] as String?;
+        final attempts = item['attempts'] as int;
+        try {
+          switch (operation) {
+            case 'create':
+              await remote.createUser(
+                jsonDecode(payload!) as Map<String, dynamic>,
+              );
+              final current = await local.getContact(contactId);
+              if (current != null) {
+                await local.upsertContact(
+                  current.copyWith(syncStatus: SyncStatus.synced),
+                );
+              }
+              break;
+            case 'update':
+              await remote.updateUser(
+                contactId,
+                jsonDecode(payload!) as Map<String, dynamic>,
+              );
+              final current = await local.getContact(contactId);
+              if (current != null) {
+                await local.upsertContact(
+                  current.copyWith(syncStatus: SyncStatus.synced),
+                );
+              }
+              break;
+            case 'delete':
+              await remote.deleteUser(contactId);
+              await local.deleteContact(contactId);
+              break;
+          }
+          await local.removeQueueItem(id);
+        } on AppException {
+          final nextAttempts = attempts + 1;
+          final delaySeconds = 1 << nextAttempts.clamp(1, 6);
+          await local.updateQueueAttempt(
+            id,
+            nextAttempts,
+            DateTime.now()
+                .add(Duration(seconds: delaySeconds))
+                .millisecondsSinceEpoch,
+          );
+          await _markFailed(contactId);
         }
-        await local.removeQueueItem(id);
-      } on AppException {
-        final nextAttempts = attempts + 1;
-        final delaySeconds = 1 << nextAttempts.clamp(1, 6);
-        await local.updateQueueAttempt(
-          id,
-          nextAttempts,
-          DateTime.now()
-              .add(Duration(seconds: delaySeconds))
-              .millisecondsSinceEpoch,
-        );
-        await _markFailed(contactId);
+        _notify();
       }
-      if (operation != 'delete') _notify();
+    } finally {
+      _isFlushing = false;
+      _scheduleRetry();
     }
+  }
+
+  void _scheduleRetry() {
+    _retryTimer?.cancel();
+    unawaited(_scheduleNextRetry());
+  }
+
+  Future<void> _scheduleNextRetry() async {
+    if (!await connectivity.isOnline) return;
+    final nextRetryAt = await local.getNextRetryAt();
+    if (nextRetryAt == null) return;
+    final delay = nextRetryAt - DateTime.now().millisecondsSinceEpoch;
+    _retryTimer = Timer(
+      Duration(milliseconds: delay > 0 ? delay : 0),
+      () => unawaited(flushSyncQueue()),
+    );
   }
 
   Future<void> _markFailed(String id) async {

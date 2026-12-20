@@ -50,11 +50,11 @@ BLoC was chosen because events and immutable states make pagination, search, ref
 
 ## Sync and conflict behavior
 
-SQLite is the first source for reads. The UI never performs an API call directly. Search runs against SQLite while offline.
+SQLite is the source of truth for reads. Network pages are written to SQLite first, and the repository returns the corresponding stored records to the UI. Detail reads are served from SQLite when cached; a cache miss is fetched, stored, and then read back from SQLite. Search always queries SQLite, including when online.
 
-Mutations update SQLite immediately and enqueue `create`, `update`, or `delete`. Reconnecting triggers queue flushing. Failed operations use exponential backoff and mark the affected contact as `failed`.
+Mutations update SQLite and enqueue `create`, `update`, or `delete` before attempting network synchronization. Contacts show `pending`, `synced`, or `failed`; failed operations are also reported in a persistent list banner. The queue flushes at startup, after connectivity returns, and after online mutations. Failures are retried automatically with exponential delays (2, 4, 8... up to 64 seconds); a failed contact retains its queue entry and can be retried later.
 
-Conflict/ordering case: if an unsynced contact is created then edited, the existing create queue item is replaced with the latest payload. Deleting that unsynced contact removes the create queue item and local row. For a synced contact edited then deleted offline, stale update work is removed and replaced by one delete operation.
+Conflict/ordering cases: if an unsynced contact is created then edited, the pending create payload is replaced with the latest values, even if its retry is waiting for backoff. Deleting that unsynced contact removes the create queue item and local row, so no unnecessary server delete is sent. For an existing contact edited then deleted offline, the pending update is removed and replaced by one delete operation; deletion wins and the row disappears locally immediately.
 
 ## Testing
 

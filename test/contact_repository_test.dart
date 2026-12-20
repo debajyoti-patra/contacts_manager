@@ -45,15 +45,23 @@ void main() {
 
   test('create stores locally and queues when offline', () async {
     when(() => connectivity.isOnline).thenAnswer((_) async => false);
-    when(() => local.upsertContact(any())).thenAnswer((_) async {});
     when(
-      () => local.enqueue(
-        contactId: any(named: 'contactId'),
+      () => local.upsertContactAndQueue(
+        any(),
         operation: any(named: 'operation'),
         payload: any(named: 'payload'),
       ),
     ).thenAnswer((_) async {});
-
+    when(() => local.getContact('local-1')).thenAnswer(
+      (_) async => const ContactModel(
+        id: 'local-1',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+        phone: '123456789',
+        syncStatus: SyncStatus.pending,
+      ),
+    );
     const contact = Contact(
       id: 'local-1',
       firstName: 'Ada',
@@ -65,10 +73,9 @@ void main() {
     final result = await repository.createContact(contact);
 
     expect(result.syncStatus, SyncStatus.pending);
-    verify(() => local.upsertContact(any())).called(1);
     verify(
-      () => local.enqueue(
-        contactId: 'local-1',
+      () => local.upsertContactAndQueue(
+        any(that: predicate<Contact>((contact) => contact.id == 'local-1')),
         operation: 'create',
         payload: any(named: 'payload'),
       ),
@@ -77,6 +84,7 @@ void main() {
 
   test('sync failure increments attempts and marks contact failed', () async {
     when(() => connectivity.isOnline).thenAnswer((_) async => true);
+    when(() => local.getNextRetryAt()).thenAnswer((_) async => null);
     when(() => local.getPendingQueue()).thenAnswer(
       (_) async => [
         {
@@ -144,19 +152,82 @@ void main() {
   test(
     'delete removes locally and queues server reconciliation offline',
     () async {
-      when(() => local.getPendingQueue()).thenAnswer((_) async => []);
       when(() => connectivity.isOnline).thenAnswer((_) async => false);
-      when(() => local.deleteContact('1')).thenAnswer((_) async {});
-      when(() => local.removeQueuedContact('1')).thenAnswer((_) async {});
-      when(() => local.enqueue(contactId: '1', operation: 'delete'))
-          .thenAnswer((_) async {});
+      when(() => local.deleteContactAndQueue('1')).thenAnswer((_) async {});
 
       await repository.deleteContact('1');
 
-      verify(() => local.deleteContact('1')).called(1);
-      verify(() => local.enqueue(contactId: '1', operation: 'delete'))
-          .called(1);
+      verify(() => local.deleteContactAndQueue('1')).called(1);
       verifyNever(() => remote.deleteUser(any()));
     },
   );
+
+  test('online page results are read back from local storage', () async {
+    const networkContact = ContactModel(
+      id: '1',
+      firstName: 'Network value',
+      lastName: '',
+      email: '',
+      phone: '',
+    );
+    const localContact = ContactModel(
+      id: '1',
+      firstName: 'Local value',
+      lastName: '',
+      email: '',
+      phone: '',
+      syncStatus: SyncStatus.pending,
+    );
+    when(() => connectivity.isOnline).thenAnswer((_) async => true);
+    when(() => remote.fetchUsers(limit: 20, skip: 0))
+        .thenAnswer((_) async => [networkContact]);
+    when(() => local.upsertContacts(any())).thenAnswer((_) async {});
+    when(() => local.getContact('1')).thenAnswer((_) async => localContact);
+
+    final page = await repository.refreshContacts();
+
+    expect(page.single.firstName, 'Local value');
+    expect(page.single.syncStatus, SyncStatus.pending);
+    verify(() => local.getContact('1')).called(1);
+  });
+
+  test('edit is saved atomically with an update operation', () async {
+    const existing = Contact(
+      id: 'local-1',
+      firstName: 'Ada',
+      lastName: '',
+      email: '',
+      phone: '',
+    );
+    const edited = ContactModel(
+      id: 'local-1',
+      firstName: 'Ada Byron',
+      lastName: '',
+      email: '',
+      phone: '',
+      syncStatus: SyncStatus.pending,
+    );
+    when(() => connectivity.isOnline).thenAnswer((_) async => false);
+    when(
+      () => local.upsertContactAndQueue(
+        any(),
+        operation: any(named: 'operation'),
+        payload: any(named: 'payload'),
+      ),
+    ).thenAnswer((_) async {});
+    when(() => local.getContact('local-1')).thenAnswer((_) async => edited);
+
+    final result = await repository.updateContact(
+      existing.copyWith(firstName: 'Ada Byron'),
+    );
+
+    expect(result.firstName, 'Ada Byron');
+    verify(
+      () => local.upsertContactAndQueue(
+        any(that: predicate<Contact>((contact) => contact.id == 'local-1')),
+        operation: 'update',
+        payload: any(named: 'payload'),
+      ),
+    ).called(1);
+  });
 }

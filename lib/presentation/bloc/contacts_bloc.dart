@@ -47,13 +47,14 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
         );
         return;
       }
-      final contacts = await repository.refreshContacts(limit: 20, skip: 0);
-      _loadedCount = contacts.length;
+      final page = await repository.refreshContacts(limit: 20, skip: 0);
+      _loadedCount = page.length;
+      final contacts = await _includeUnsynced(page);
       emit(
         state.copyWith(
           contacts: contacts,
           isLoading: false,
-          hasMore: contacts.length >= 20,
+          hasMore: page.length >= 20,
           error: null,
         ),
       );
@@ -83,13 +84,14 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
         );
         return;
       }
-      final contacts = await repository.refreshContacts(limit: 20, skip: 0);
-      _loadedCount = contacts.length;
+      final page = await repository.refreshContacts(limit: 20, skip: 0);
+      _loadedCount = page.length;
+      final contacts = await _includeUnsynced(page);
       emit(
         state.copyWith(
           contacts: contacts,
           isRefreshing: false,
-          hasMore: contacts.length >= 20,
+          hasMore: page.length >= 20,
           error: null,
         ),
       );
@@ -113,9 +115,13 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
     try {
       final contacts = await repository.loadMore(limit: 20, skip: _loadedCount);
       _loadedCount += contacts.length;
+      final existingIds = state.contacts.map((contact) => contact.id).toSet();
+      final newContacts = contacts
+          .where((contact) => !existingIds.contains(contact.id))
+          .toList();
       emit(
         state.copyWith(
-          contacts: [...state.contacts, ...contacts],
+          contacts: [...state.contacts, ...newContacts],
           isLoadingMore: false,
           hasMore: contacts.length >= 20,
           error: null,
@@ -135,16 +141,19 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
     _debounce = Timer(const Duration(milliseconds: 350), () async {
       emit(state.copyWith(query: event.query, isLoading: true, error: null));
       try {
-        final contacts = event.query.trim().isEmpty
+        final page = event.query.trim().isEmpty
             ? await repository.refreshContacts(limit: 20, skip: 0)
             : await repository.watchContacts(query: event.query).first;
+        final contacts = event.query.trim().isEmpty
+            ? await _includeUnsynced(page)
+            : page;
         if (!emit.isDone && event.query == state.query) {
-          _loadedCount = contacts.length;
+          _loadedCount = page.length;
           emit(
             state.copyWith(
               contacts: contacts,
               isLoading: false,
-              hasMore: event.query.trim().isEmpty && contacts.length >= 20,
+              hasMore: event.query.trim().isEmpty && page.length >= 20,
               error: null,
             ),
           );
@@ -168,27 +177,53 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
     await repository.deleteContact(event.id);
   }
 
-  void _onLocalContactsChanged(
+  Future<void> _onLocalContactsChanged(
     ContactsLocalContactsChanged event,
     Emitter<ContactsState> emit,
-  ) {
-    if (state.contacts.isEmpty) return;
+  ) async {
     final contactsById = {
       for (final contact in event.contacts) contact.id: contact,
     };
-    final hasDeletedContact = state.contacts.any(
-      (contact) => !contactsById.containsKey(contact.id),
+    final visibleIds = state.contacts.map((contact) => contact.id).toSet();
+    final updated = state.contacts
+        .where((contact) => contactsById.containsKey(contact.id))
+        .map((contact) => contactsById[contact.id]!)
+        .toList();
+    final deletedServerContacts = state.contacts
+        .where(
+          (contact) =>
+              !contactsById.containsKey(contact.id) &&
+              contact.syncStatus == SyncStatus.synced,
+        )
+        .length;
+    _loadedCount = _loadedCount > deletedServerContacts
+        ? _loadedCount - deletedServerContacts
+        : 0;
+    final additions = event.contacts.where(
+      (contact) =>
+          !visibleIds.contains(contact.id) &&
+          contact.syncStatus != SyncStatus.synced,
     );
-    if (hasDeletedContact) {
-      final updated = state.contacts
-          .where((contact) => contactsById.containsKey(contact.id))
-          .map((contact) => contactsById[contact.id]!)
-          .toList();
-      _loadedCount = updated.length;
-      emit(state.copyWith(contacts: updated));
-      return;
+    final failedSyncCount = await repository.failedSyncCount();
+    if (!emit.isDone) {
+      emit(
+        state.copyWith(
+          contacts: [...updated, ...additions],
+          failedSyncCount: failedSyncCount,
+        ),
+      );
     }
-    add(ContactsLoadRequested());
+  }
+
+  Future<List<Contact>> _includeUnsynced(List<Contact> page) async {
+    final localContacts = await repository.watchContacts().first;
+    final pageIds = page.map((contact) => contact.id).toSet();
+    final unsynced = localContacts.where(
+      (contact) =>
+          contact.syncStatus != SyncStatus.synced &&
+          !pageIds.contains(contact.id),
+    );
+    return [...unsynced, ...page];
   }
 
   @override

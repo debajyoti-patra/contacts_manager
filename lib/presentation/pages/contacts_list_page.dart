@@ -63,6 +63,18 @@ class _ContactsListPageState extends State<ContactsListPage> {
               ),
             ),
           ),
+          BlocBuilder<ContactsBloc, ContactsState>(
+            builder: (context, state) => state.failedSyncCount > 0
+                ? MaterialBanner(
+                    content: Text(
+                      '${state.failedSyncCount} change(s) could not sync yet. '
+                      'They will retry automatically.',
+                    ),
+                    leading: const Icon(Icons.sync_problem),
+                    actions: const [],
+                  )
+                : const SizedBox.shrink(),
+          ),
           Expanded(
             child: BlocBuilder<ContactsBloc, ContactsState>(
               builder: (context, state) {
