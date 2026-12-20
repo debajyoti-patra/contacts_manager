@@ -140,4 +140,23 @@ void main() {
       verify(() => local.searchContacts('ada')).called(1);
     },
   );
+
+  test(
+    'delete removes locally and queues server reconciliation offline',
+    () async {
+      when(() => local.getPendingQueue()).thenAnswer((_) async => []);
+      when(() => connectivity.isOnline).thenAnswer((_) async => false);
+      when(() => local.deleteContact('1')).thenAnswer((_) async {});
+      when(() => local.removeQueuedContact('1')).thenAnswer((_) async {});
+      when(() => local.enqueue(contactId: '1', operation: 'delete'))
+          .thenAnswer((_) async {});
+
+      await repository.deleteContact('1');
+
+      verify(() => local.deleteContact('1')).called(1);
+      verify(() => local.enqueue(contactId: '1', operation: 'delete'))
+          .called(1);
+      verifyNever(() => remote.deleteUser(any()));
+    },
+  );
 }

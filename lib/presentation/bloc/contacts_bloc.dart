@@ -19,9 +19,10 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
     on<ContactsLoadMoreRequested>(_onLoadMore);
     on<ContactsSearchRequested>(_onSearch);
     on<ContactsDeleted>(_onDelete);
+    on<ContactsLocalContactsChanged>(_onLocalContactsChanged);
 
-    _watchSubscription = repository.watchContacts().listen((_) async {
-      add(ContactsLoadRequested());
+    _watchSubscription = repository.watchContacts().listen((contacts) {
+      add(ContactsLocalContactsChanged(contacts));
     });
   }
 
@@ -165,6 +166,29 @@ class ContactsBloc extends Bloc<ContactsEvent, ContactsState> {
         .toList();
     emit(state.copyWith(contacts: optimistic));
     await repository.deleteContact(event.id);
+  }
+
+  void _onLocalContactsChanged(
+    ContactsLocalContactsChanged event,
+    Emitter<ContactsState> emit,
+  ) {
+    if (state.contacts.isEmpty) return;
+    final contactsById = {
+      for (final contact in event.contacts) contact.id: contact,
+    };
+    final hasDeletedContact = state.contacts.any(
+      (contact) => !contactsById.containsKey(contact.id),
+    );
+    if (hasDeletedContact) {
+      final updated = state.contacts
+          .where((contact) => contactsById.containsKey(contact.id))
+          .map((contact) => contactsById[contact.id]!)
+          .toList();
+      _loadedCount = updated.length;
+      emit(state.copyWith(contacts: updated));
+      return;
+    }
+    add(ContactsLoadRequested());
   }
 
   @override

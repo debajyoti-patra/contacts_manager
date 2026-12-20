@@ -37,7 +37,6 @@ class ContactRepositoryImpl implements ContactRepository {
       try {
         final remoteUsers = await remote.fetchUsers(limit: limit, skip: skip);
         await local.upsertContacts(remoteUsers);
-        _notify();
         return remoteUsers;
       } on AppException {
         rethrow;
@@ -54,7 +53,6 @@ class ContactRepositoryImpl implements ContactRepository {
       try {
         final remoteUsers = await remote.fetchUsers(limit: limit, skip: skip);
         await local.upsertContacts(remoteUsers);
-        _notify();
         return remoteUsers;
       } on AppException {
         rethrow;
@@ -143,7 +141,7 @@ class ContactRepositoryImpl implements ContactRepository {
       await local.enqueue(contactId: id, operation: 'delete');
     }
     _notify();
-    if (await connectivity.isOnline) await flushSyncQueue();
+    if (await connectivity.isOnline) unawaited(flushSyncQueue());
   }
 
   Future<bool> _hasPendingOperation(String id, String operation) async {
@@ -201,7 +199,7 @@ class ContactRepositoryImpl implements ContactRepository {
         );
         await _markFailed(contactId);
       }
-      _notify();
+      if (operation != 'delete') _notify();
     }
   }
 

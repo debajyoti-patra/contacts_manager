@@ -59,7 +59,10 @@ class _ContactFormPageState extends State<ContactFormPage> {
   String? _validateEmail(String? value) {
     if (value == null || value.trim().isEmpty) return null;
     final email = value.trim();
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+    if (!RegExp(
+      r"^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+$",
+      caseSensitive: false,
+    ).hasMatch(email)) {
       return 'Enter a valid email';
     }
     return null;
@@ -68,8 +71,16 @@ class _ContactFormPageState extends State<ContactFormPage> {
   String? _validatePhone(String? value) {
     final phone = value?.trim() ?? '';
     if (phone.isEmpty) return null;
+    if (!RegExp(r'^\+?[0-9\s().-]+$').hasMatch(phone)) {
+      return 'Enter a valid phone number';
+    }
     final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');
-    if (digits.length < 7 || digits.length > 15) {
+    final isObviousPlaceholder =
+        RegExp(r'^(\d)\1+$').hasMatch(digits) ||
+        RegExp(
+          r'^(0123456789|1234567890|9876543210|0987654321|1234567|7654321)$',
+        ).hasMatch(digits);
+    if (digits.length < 7 || digits.length > 15 || isObviousPlaceholder) {
       return 'Enter a valid phone number';
     }
     return null;
@@ -90,12 +101,16 @@ class _ContactFormPageState extends State<ContactFormPage> {
       imageUrl: _existing?.imageUrl ?? '',
       address: _existing?.address ?? '',
     );
-    if (_existing == null) {
-      await getIt<ContactRepository>().createContact(contact);
-    } else {
-      await getIt<ContactRepository>().updateContact(contact);
+    try {
+      if (_existing == null) {
+        await getIt<ContactRepository>().createContact(contact);
+      } else {
+        await getIt<ContactRepository>().updateContact(contact);
+      }
+      if (mounted) context.go('/');
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-    if (mounted) context.go('/');
   }
 
   @override

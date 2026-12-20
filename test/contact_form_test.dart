@@ -10,10 +10,13 @@ void main() {
     expect(find.text('Create contact'), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('email')), 'not-an-email');
+    await tester.ensureVisible(find.byKey(const Key('phone')));
+    await tester.enterText(find.byKey(const Key('phone')), '1234567');
     await tester.tap(find.text('Save'));
     await tester.pump();
 
     expect(find.text('Name is required'), findsOneWidget);
     expect(find.text('Enter a valid email'), findsOneWidget);
+    expect(find.text('Enter a valid phone number'), findsOneWidget);
   });
 }

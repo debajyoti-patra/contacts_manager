@@ -1,5 +1,7 @@
 import 'package:equatable/equatable.dart';
 
+import '../../domain/entities/contact.dart';
+
 abstract class ContactsEvent extends Equatable {
   const ContactsEvent();
   @override
@@ -24,4 +26,11 @@ class ContactsDeleted extends ContactsEvent {
   const ContactsDeleted(this.id);
   @override
   List<Object?> get props => [id];
+}
+
+class ContactsLocalContactsChanged extends ContactsEvent {
+  final List<Contact> contacts;
+  const ContactsLocalContactsChanged(this.contacts);
+  @override
+  List<Object?> get props => [contacts];
 }

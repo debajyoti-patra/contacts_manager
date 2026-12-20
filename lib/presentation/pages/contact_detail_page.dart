@@ -16,6 +16,7 @@ class ContactDetailPage extends StatefulWidget {
 
 class _ContactDetailPageState extends State<ContactDetailPage> {
   late final ContactRepository _repository;
+  bool _isDeleting = false;
 
   @override
   void initState() {
@@ -72,9 +73,6 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
             children: [
               CircleAvatar(
                 radius: 48,
-                backgroundImage: contact.imageUrl.isEmpty
-                    ? null
-                    : CachedNetworkImageProvider(contact.imageUrl),
                 child: contact.imageUrl.isEmpty
                     ? Text(
                         contact.fullName.isEmpty
@@ -82,11 +80,30 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
                             : contact.fullName.characters.first.toUpperCase(),
                         style: const TextStyle(fontSize: 30),
                       )
-                    : null,
+                    : ClipOval(
+                        child: CachedNetworkImage(
+                          imageUrl: contact.imageUrl,
+                          width: 96,
+                          height: 96,
+                          fit: BoxFit.cover,
+                          errorWidget: (context, url, error) => Center(
+                            child: Text(
+                              contact.fullName.trim().isEmpty
+                                  ? '?'
+                                  : contact.fullName
+                                        .trim()
+                                        .characters
+                                        .first
+                                        .toUpperCase(),
+                              style: const TextStyle(fontSize: 30),
+                            ),
+                          ),
+                        ),
+                      ),
               ),
               const SizedBox(height: 16),
               Text(
-                contact.fullName,
+                contact.fullName.isEmpty ? 'Unnamed contact' : contact.fullName,
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
@@ -106,16 +123,34 @@ class _ContactDetailPageState extends State<ContactDetailPage> {
                 label: 'Address',
                 value: contact.address,
               ),
+              _InfoTile(
+                icon: Icons.sync,
+                label: 'Sync status',
+                value: contact.syncStatus.name,
+              ),
               const SizedBox(height: 24),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
-                onPressed: () async {
-                  if (!await _confirmDelete(context)) return;
-                  await _repository.deleteContact(contact.id);
-                  if (context.mounted) context.go('/');
-                },
-                icon: const Icon(Icons.delete),
-                label: const Text('Delete contact'),
+                onPressed: _isDeleting
+                    ? null
+                    : () async {
+                        if (!await _confirmDelete(context)) return;
+                        setState(() => _isDeleting = true);
+                        try {
+                          await _repository.deleteContact(contact.id);
+                          if (context.mounted) context.go('/');
+                        } finally {
+                          if (mounted) setState(() => _isDeleting = false);
+                        }
+                      },
+                icon: _isDeleting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.delete),
+                label: Text(_isDeleting ? 'Deleting...' : 'Delete contact'),
               ),
             ],
           );
