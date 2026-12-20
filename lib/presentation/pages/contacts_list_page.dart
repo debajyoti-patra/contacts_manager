@@ -1,0 +1,204 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../domain/entities/contact.dart';
+import '../bloc/contacts_bloc.dart';
+
+class ContactsListPage extends StatefulWidget {
+  const ContactsListPage({super.key});
+
+  @override
+  State<ContactsListPage> createState() => _ContactsListPageState();
+}
+
+class _ContactsListPageState extends State<ContactsListPage> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 300) {
+      context.read<ContactsBloc>().add(ContactsLoadMoreRequested());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Contacts')),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => context.push('/contacts/new'),
+        child: const Icon(Icons.add),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: TextField(
+              key: const Key('search-field'),
+              decoration: InputDecoration(
+                hintText: 'Search name or email',
+                prefixIcon: const Icon(Icons.search),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onChanged: (value) => context.read<ContactsBloc>().add(
+                ContactsSearchRequested(value),
+              ),
+            ),
+          ),
+          Expanded(
+            child: BlocBuilder<ContactsBloc, ContactsState>(
+              builder: (context, state) {
+                if (state.isLoading && state.contacts.isEmpty) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (state.error != null && state.contacts.isEmpty) {
+                  return _ErrorState(
+                    message: state.error!,
+                    onRetry: () => context.read<ContactsBloc>().add(
+                      ContactsLoadRequested(),
+                    ),
+                  );
+                }
+                if (state.contacts.isEmpty) {
+                  return RefreshIndicator(
+                    onRefresh: () async {
+                      context.read<ContactsBloc>().add(
+                        ContactsRefreshRequested(),
+                      );
+                    },
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: const [
+                        SizedBox(height: 180),
+                        Center(child: Text('No contacts found')),
+                      ],
+                    ),
+                  );
+                }
+                return RefreshIndicator(
+                  onRefresh: () async {
+                    context.read<ContactsBloc>().add(
+                      ContactsRefreshRequested(),
+                    );
+                  },
+                  child: ListView.builder(
+                    controller: _scrollController,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    itemCount:
+                        state.contacts.length + (state.isLoadingMore ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      if (index == state.contacts.length) {
+                        return const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Center(child: CircularProgressIndicator()),
+                        );
+                      }
+                      final contact = state.contacts[index];
+                      return _ContactTile(contact: contact);
+                    },
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ContactTile extends StatelessWidget {
+  final Contact contact;
+  const _ContactTile({required this.contact});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      leading: CircleAvatar(
+        radius: 26,
+        backgroundImage: contact.imageUrl.isNotEmpty
+            ? CachedNetworkImageProvider(contact.imageUrl)
+            : null,
+        child: contact.imageUrl.isEmpty
+            ? Text(
+                contact.fullName.isEmpty
+                    ? '?'
+                    : contact.fullName.characters.first.toUpperCase(),
+              )
+            : null,
+      ),
+      title: Text(
+        contact.fullName.isEmpty ? 'Unnamed contact' : contact.fullName,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        '${contact.email.isEmpty ? 'No email' : contact.email}\n'
+        '${contact.phone.isEmpty ? 'No phone' : contact.phone}',
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            contact.syncStatus == SyncStatus.synced
+                ? Icons.cloud_done
+                : contact.syncStatus == SyncStatus.failed
+                ? Icons.error_outline
+                : Icons.cloud_upload_outlined,
+            color: contact.syncStatus == SyncStatus.failed ? Colors.red : null,
+          ),
+          Text(
+            contact.syncStatus.name,
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
+        ],
+      ),
+      onTap: () => context.push('/contacts/${contact.id}'),
+      onLongPress: () => context.push('/contacts/${contact.id}/edit'),
+    );
+  }
+}
+
+class _ErrorState extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+  const _ErrorState({required this.message, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.wifi_off, size: 48),
+            const SizedBox(height: 12),
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: onRetry, child: const Text('Retry')),
+          ],
+        ),
+      ),
+    );
+  }
+}
